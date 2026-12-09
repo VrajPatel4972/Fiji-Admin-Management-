@@ -71,6 +71,14 @@ const daysUntil = date => Math.ceil((new Date(date + 'T12:00:00') - new Date(tod
 const findItem = itemId => state.inventory.find(i => i.id === itemId);
 const low = i => Number(i.qty) <= Number(i.min);
 
+function setSyncStatus(mode, text) {
+  const dot = $('#statusDot');
+  const label = $('#statusText');
+  if (!dot || !label) return;
+  dot.classList.toggle('online', mode === 'online');
+  label.textContent = text;
+}
+
 function commit(fn) {
   history.push(clone(state));
   if (history.length > 40) history.shift();
@@ -84,7 +92,7 @@ function persist() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   updateControls();
   if (cloud && !remoteApplying) {
-    $('#statusText').textContent = 'Syncing…';
+    setSyncStatus('syncing', 'Syncing…');
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => cloud.save(clone(state)), 450);
   }
@@ -207,7 +215,7 @@ function render() {
   document.querySelectorAll('[data-stock-tab]').forEach(b => { b.onclick = () => { active = b.dataset.stockTab; search = ''; filter = 'all'; render(); }; });
   document.querySelectorAll('[data-action]').forEach(b => { b.addEventListener('click', () => action(b.dataset.action, b.dataset.id)); });
   const s = $('[data-search]');
-  if (s) s.oninput = e => { const pos = e.target.selectionStart; search = e.target.value; render(); const el = $('[data-search]'); el.focus(); el.setSelectionRange(pos, pos); };
+  if (s) s.oninput = e => { const pos = e.target.selectionStart; search = e.target.value; render(); const el = $('[data-search]'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } };
   const f = $('[data-filter]');
   if (f) f.onchange = e => { filter = e.target.value; render(); };
   updateControls();
@@ -307,30 +315,30 @@ function kitForm(kit) {
       closeModal();
     }
   );
-  const addRow = (it = {}) => {
+  const rowsRoot = $('#kitRows');
+  const addRow = (selectedId = '', qty = 1) => {
     const row = document.createElement('div');
     row.className = 'kit-line';
-    row.innerHTML = `<select>${state.inventory.map(i => `<option value="${esc(i.id)}" ${it.id === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select><input aria-label="Quantity per kit" type="number" min="1" value="${it.qty || 1}"><button type="button" class="btn small danger">×</button>`;
-    row.querySelector('button').onclick = () => row.remove();
-    $('#kitRows').append(row);
+    row.innerHTML = `<select>${state.inventory.map(i => `<option value="${esc(i.id)}" ${i.id === selectedId ? 'selected' : ''}>${esc(i.name)} (${i.qty} in stock)</option>`).join('')}</select><input type="number" min="1" step="1" value="${nonneg(qty) || 1}"><button type="button" class="btn small danger remove-kit-row">×</button>`;
+    row.querySelector('.remove-kit-row').onclick = () => row.remove();
+    rowsRoot.appendChild(row);
   };
-  k.items.forEach(addRow);
-  $('#addKitRow').onclick = () => { if (!state.inventory.length) return alert('Add an inventory item first'); addRow(); };
+  (k.items || []).forEach(it => addRow(it.id, it.qty));
+  $('#addKitRow').onclick = () => addRow(state.inventory[0]?.id || '', 1);
 }
 
 function flightForm(flight) {
   const f = flight || {};
   openModal(
-    flight ? 'Edit Flight' : 'Add Flight',
+    flight ? 'Edit Flight Info' : 'Add Flight Info',
     field('Traveller Name', 'name', f.name || '', 'text', 'wide') +
-    field('Departure Date', 'departure', f.departure || today(), 'date') +
+    field('Departure Date', 'departure', f.departure || '', 'date') +
     field('Return Date', 'returnDate', f.returnDate || '', 'date') +
-    textarea('Ticket / Booking Details (PNR, baggage, etc.)', 'details', f.details || ''),
+    textarea('Booking / Flight Details', 'details', f.details || ''),
     d => {
-      if (d.returnDate && d.returnDate < d.departure) throw Error('Return must be on or after departure');
       commit(() => {
-        const o = { id: flight?.id || uid(), name: required(d.name, 'Traveller name'), departure: required(d.departure, 'Departure date'), returnDate: d.returnDate, details: d.details.trim() };
-        if (flight) Object.assign(flight, o); else state.flights.push(o);
+        const obj = { id: flight?.id || uid(), name: required(d.name, 'Traveller name'), departure: d.departure || '', returnDate: d.returnDate || '', details: String(d.details || '').trim() };
+        if (flight) Object.assign(flight, obj); else state.flights.push(obj);
       });
       closeModal();
     }
@@ -339,169 +347,159 @@ function flightForm(flight) {
 
 function tripForm(trip) {
   const t = trip || {};
-  const stock = t.stockUsed || [];
   openModal(
-    trip ? 'Edit Trip' : 'Add Trip',
-    field('Trip Title (e.g. 12 Oct 26)', 'dateTitle', t.dateTitle || '', 'text', 'wide') +
-    field('Actual Start Date', 'dateVal', t.dateVal || today(), 'date', 'wide') +
-    field('Attendees (comma-separated)', 'attendees', (t.attendees || []).join(', '), 'text', 'wide') +
-    textarea('Trip Summary & Activities', 'description', t.description || '') +
-    `<div class="field wide"><label>Stock Used (deducted from inventory on save)</label><div id="stockRows"></div><button class="btn small" type="button" id="addStockRow">+ Add Used Item</button></div>` +
-    `<div class="field wide"><label><input type="checkbox" name="reported" ${t.reported ? 'checked' : ''}> Website Reported</label></div>`,
-    (d, form) => {
-      const stockUsed = [...form.querySelectorAll('.kit-line')].map(r => {
-        const itemId = r.querySelector('select').value;
-        const qty = nonneg(r.querySelector('input').value);
-        return { id: itemId, name: findItem(itemId)?.name || 'Item', qty };
-      }).filter(u => u.id && u.qty > 0);
+    trip ? 'Edit Trip Details' : 'Add Trip Details',
+    field('Trip Title', 'dateTitle', t.dateTitle || '', 'text', 'wide') +
+    field('Trip Date', 'dateVal', t.dateVal || today(), 'date') +
+    field('Attendees (comma-separated)', 'attendees', (t.attendees || []).join(', ')) +
+    textarea('Visit Summary / Activities', 'description', t.description || ''),
+    d => {
+      const attendees = String(d.attendees || '').split(',').map(s => s.trim()).filter(Boolean);
       commit(() => {
-        stockUsed.forEach(u => { const inv = findItem(u.id); if (inv) inv.qty = Math.max(0, Number(inv.qty || 0) - u.qty); });
-        const attendees = String(d.attendees || '').split(',').map(s => s.trim()).filter(Boolean);
-        const obj = { id: trip?.id || uid(), dateTitle: d.dateTitle.trim(), dateVal: required(d.dateVal, 'Start date'), attendees, description: d.description.trim(), stockUsed, reported: form.querySelector('[name="reported"]').checked };
+        const obj = { id: trip?.id || uid(), dateTitle: String(d.dateTitle || '').trim(), dateVal: d.dateVal || today(), attendees, description: String(d.description || '').trim(), stockUsed: t.stockUsed || [], reported: Boolean(t.reported) };
         if (trip) Object.assign(trip, obj); else state.tripDetails.push(obj);
       });
       closeModal();
     }
   );
-  const addStockRow = (u = {}) => {
-    const row = document.createElement('div');
-    row.className = 'kit-line';
-    row.innerHTML = `<select>${state.inventory.map(i => `<option value="${esc(i.id)}" ${u.id === i.id ? 'selected' : ''}>${esc(i.name)} (${i.qty} left)</option>`).join('')}</select><input aria-label="Quantity used" type="number" min="1" value="${u.qty || 1}"><button type="button" class="btn small danger">×</button>`;
-    row.querySelector('button').onclick = () => row.remove();
-    $('#stockRows').append(row);
-  };
-  stock.forEach(addStockRow);
-  $('#addStockRow').onclick = () => { if (!state.inventory.length) return alert('Add an inventory item first'); addStockRow(); };
 }
 
-function projectForm(project) {
-  const p = project || {};
+function projectForm(proj) {
+  const p = proj || {};
   openModal(
-    project ? 'Edit Project' : 'Add Project',
+    proj ? 'Edit Project' : 'Add Project',
     field('Project Name', 'name', p.name || '', 'text', 'wide') +
-    field('Timeline / Dates (e.g. Oct - Nov 26)', 'dates', p.dates || '') +
-    `<div class="field"><label>Status</label><label><input type="checkbox" name="isOngoing" ${p.isOngoing ? 'checked' : ''}> Ongoing Initiative</label></div>` +
-    textarea('Details & Scope', 'details', p.details || '') +
+    field('Dates / Timeline', 'dates', p.dates || '') +
+    `<div class="field" style="justify-content:flex-end"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" name="isOngoing" ${p.isOngoing ? 'checked' : ''}> Ongoing initiative</label></div>` +
+    textarea('Project Details', 'details', p.details || '') +
     textarea('Progress Notes', 'notes', p.notes || ''),
-    (d, form) => {
+    d => {
       commit(() => {
-        const obj = { id: project?.id || uid(), name: required(d.name, 'Project name'), dates: d.dates.trim(), isOngoing: form.querySelector('[name="isOngoing"]').checked, details: d.details.trim(), notes: d.notes.trim() };
-        if (project) Object.assign(project, obj); else state.projects.push(obj);
+        const obj = { id: proj?.id || uid(), name: required(d.name, 'Project name'), dates: String(d.dates || '').trim(), isOngoing: Boolean(d.isOngoing), details: String(d.details || '').trim(), notes: String(d.notes || '').trim() };
+        if (proj) Object.assign(proj, obj); else state.projects.push(obj);
       });
       closeModal();
     }
   );
 }
 
-function action(act, targetId) {
-  const inv = state.inventory.find(x => x.id === targetId);
-  const kit = state.kits.find(x => x.id === targetId);
-  const ord = state.orders.find(x => x.id === targetId);
-  const flt = state.flights.find(x => x.id === targetId);
-  const trp = state.tripDetails.find(x => x.id === targetId);
-  const prj = state.projects.find(x => x.id === targetId);
+function action(act, id) {
+  const item = state.inventory.find(x => x.id === id);
+  const kit = state.kits.find(x => x.id === id);
+  const order = state.orders.find(x => x.id === id);
+  const flight = state.flights.find(x => x.id === id);
+  const trip = state.tripDetails.find(x => x.id === id);
+  const proj = state.projects.find(x => x.id === id);
 
-  switch (act) {
-    case 'add-inventory': return inventoryForm();
-    case 'edit-inventory': return inv && inventoryForm(inv);
-    case 'delete-inventory': return inv && commit(() => { state.inventory = state.inventory.filter(x => x.id !== targetId); });
-    case 'categories': return categoriesForm();
-    case 'increase': return inv && commit(() => { inv.qty = Number(inv.qty || 0) + 1; });
-    case 'decrease': return inv && commit(() => { inv.qty = Math.max(0, Number(inv.qty || 0) - 1); });
-    case 'order-item': return inv && orderForm(null, inv);
-    case 'add-kit': return kitForm();
-    case 'edit-kit': return kit && kitForm(kit);
-    case 'delete-kit': return kit && commit(() => { state.kits = state.kits.filter(x => x.id !== targetId); });
-    case 'kit-increase': return kit && commit(() => { kit.count = Number(kit.count || 0) + 1; });
-    case 'kit-decrease': return kit && commit(() => { kit.count = Math.max(0, Number(kit.count || 0) - 1); });
-    case 'add-order': return orderForm();
-    case 'edit-order': return ord && orderForm(ord);
-    case 'delete-order': return ord && commit(() => { state.orders = state.orders.filter(x => x.id !== targetId); });
-    case 'deliver-order': return ord && commit(() => {
-      const linked = ord.itemId ? findItem(ord.itemId) : state.inventory.find(i => i.name.toLowerCase() === ord.name.toLowerCase());
-      if (linked) linked.qty = Number(linked.qty || 0) + Number(ord.qty || 0);
-      else state.inventory.push({ id: uid(), name: ord.name, category: state.categories[0] || 'Pooja Supplies', location: 'Cupboard A', qty: Number(ord.qty || 0), min: 5 });
-      state.orders = state.orders.filter(x => x.id !== targetId);
-      notify('Order added to inventory');
+  if (act === 'add-inventory') return inventoryForm();
+  if (act === 'edit-inventory' && item) return inventoryForm(item);
+  if (act === 'delete-inventory' && item && confirm(`Delete "${item.name}"?`)) return commit(() => { state.inventory = state.inventory.filter(x => x.id !== id); });
+  if (act === 'increase' && item) return commit(() => { item.qty = nonneg(item.qty) + 1; });
+  if (act === 'decrease' && item) return commit(() => { item.qty = Math.max(0, nonneg(item.qty) - 1); });
+  if (act === 'order-item' && item) return orderForm(null, item);
+  if (act === 'categories') return categoriesForm();
+
+  if (act === 'add-kit') return kitForm();
+  if (act === 'edit-kit' && kit) return kitForm(kit);
+  if (act === 'delete-kit' && kit && confirm(`Delete kit "${kit.name}"?`)) return commit(() => { state.kits = state.kits.filter(x => x.id !== id); });
+  if (act === 'kit-increase' && kit) return commit(() => { kit.count = nonneg(kit.count) + 1; });
+  if (act === 'kit-decrease' && kit) return commit(() => { kit.count = Math.max(0, nonneg(kit.count) - 1); });
+
+  if (act === 'add-order') return orderForm();
+  if (act === 'edit-order' && order) return orderForm(order);
+  if (act === 'delete-order' && order && confirm(`Remove order for "${order.name}"?`)) return commit(() => { state.orders = state.orders.filter(x => x.id !== id); });
+  if (act === 'deliver-order' && order) {
+    return commit(() => {
+      const target = order.itemId ? findItem(order.itemId) : state.inventory.find(i => i.name.toLowerCase() === order.name.toLowerCase());
+      if (target) {
+        target.qty = nonneg(target.qty) + nonneg(order.qty);
+      } else {
+        state.inventory.push({ id: uid(), name: order.name, category: state.categories[0] || 'Pooja Supplies', location: 'Cupboard A', qty: nonneg(order.qty), min: 5 });
+      }
+      state.orders = state.orders.filter(x => x.id !== id);
+      notify(`Added ${order.qty} × ${order.name} to stock`);
     });
-    case 'add-flight': return flightForm();
-    case 'edit-flight': return flt && flightForm(flt);
-    case 'delete-flight': return flt && commit(() => { state.flights = state.flights.filter(x => x.id !== targetId); });
-    case 'add-trip': return tripForm();
-    case 'edit-trip': return trp && tripForm(trp);
-    case 'delete-trip': return trp && commit(() => { state.tripDetails = state.tripDetails.filter(x => x.id !== targetId); });
-    case 'toggle-reported': return trp && commit(() => { trp.reported = !trp.reported; });
-    case 'add-project': return projectForm();
-    case 'edit-project': return prj && projectForm(prj);
-    case 'delete-project': return prj && commit(() => { state.projects = state.projects.filter(x => x.id !== targetId); });
   }
+
+  if (act === 'add-flight') return flightForm();
+  if (act === 'edit-flight' && flight) return flightForm(flight);
+  if (act === 'delete-flight' && flight && confirm(`Delete flight for "${flight.name}"?`)) return commit(() => { state.flights = state.flights.filter(x => x.id !== id); });
+
+  if (act === 'add-trip') return tripForm();
+  if (act === 'edit-trip' && trip) return tripForm(trip);
+  if (act === 'delete-trip' && trip && confirm('Delete this trip entry?')) return commit(() => { state.tripDetails = state.tripDetails.filter(x => x.id !== id); });
+  if (act === 'toggle-reported' && trip) return commit(() => { trip.reported = !trip.reported; });
+
+  if (act === 'add-project') return projectForm();
+  if (act === 'edit-project' && proj) return projectForm(proj);
+  if (act === 'delete-project' && proj && confirm(`Delete project "${proj.name}"?`)) return commit(() => { state.projects = state.projects.filter(x => x.id !== id); });
 }
 
 async function initCloudSync() {
-  const dot = $('#statusDot');
-  const status = $('#statusText');
+  setSyncStatus('offline', 'Local mode');
   if (!SUPABASE_URL || !SUPABASE_KEY) return;
 
-  const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+  try {
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-  const { data, error } = await supabase
-    .from('workspaces')
-    .select('data')
-    .eq('id', WORKSPACE_ID)
-    .maybeSingle();
-
-  if (error) {
-    status.textContent = 'Local mode';
-    return;
-  }
-
-  if (data?.data) {
-    remoteApplying = true;
-    state = { ...clone(defaults), ...data.data };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    remoteApplying = false;
-    render();
-  } else {
-    await supabase.from('workspaces').upsert({
-      id: WORKSPACE_ID,
-      data: clone(state),
-      updated_at: new Date().toISOString()
-    });
-  }
-
-  dot?.classList.add('online');
-  status.textContent = 'Live synced';
-
-  supabase
-    .channel(`workspace-${WORKSPACE_ID}`)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'workspaces', filter: `id=eq.${WORKSPACE_ID}` },
-      payload => {
-        const nextData = payload.new?.data;
-        if (!nextData) return;
-        remoteApplying = true;
-        state = { ...clone(defaults), ...nextData };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        render();
-        remoteApplying = false;
-        status.textContent = 'Live synced';
-      }
-    )
-    .subscribe();
-
-  cloud = {
-    async save(snapshot) {
-      const { error: saveErr } = await supabase
+    const save = async nextState => {
+      const { error } = await supabase
         .from('workspaces')
-        .upsert({
-          id: WORKSPACE_ID,
-          data: snapshot,
-          updated_at: new Date().toISOString()
-        });
-      status.textContent = saveErr ? 'Sync error' : 'Live synced';
+        .upsert({ id: WORKSPACE_ID, data: nextState, updated_at: new Date().toISOString() }, { onConflict: 'id' });
+      if (error) {
+        setSyncStatus('offline', 'Local mode');
+        return;
+      }
+      setSyncStatus('online', 'Live synced');
+    };
+
+    cloud = { save };
+
+    const { data, error } = await supabase
+      .from('workspaces')
+      .select('data')
+      .eq('id', WORKSPACE_ID)
+      .maybeSingle();
+
+    if (error) {
+      cloud = null;
+      setSyncStatus('offline', 'Local mode');
+      return;
     }
-  };
+
+    if (data && data.data && typeof data.data === 'object') {
+      remoteApplying = true;
+      state = { ...clone(defaults), ...data.data };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      render();
+      remoteApplying = false;
+    } else {
+      await save(clone(state));
+    }
+
+    setSyncStatus('online', 'Live synced');
+
+    supabase
+      .channel(`workspace-${WORKSPACE_ID}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'workspaces', filter: `id=eq.${WORKSPACE_ID}` },
+        payload => {
+          const incoming = payload?.new?.data;
+          if (!incoming || typeof incoming !== 'object') return;
+          remoteApplying = true;
+          state = { ...clone(defaults), ...incoming };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          render();
+          remoteApplying = false;
+          setSyncStatus('online', 'Live synced');
+        }
+      )
+      .subscribe();
+  } catch {
+    cloud = null;
+    setSyncStatus('offline', 'Local mode');
+  }
 }
 
 render();

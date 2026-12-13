@@ -36,7 +36,25 @@
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
 
-<script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAYNqwFy9__st7v9_JEMt07dMbV5U0kfFk",
+  authDomain: "admin-5a842.firebaseapp.com",
+  databaseURL: "https://admin-5a842-default-rtdb.firebaseio.com",
+  projectId: "admin-5a842",
+  storageBucket: "admin-5a842.firebasestorage.app",
+  messagingSenderId: "896472296277",
+  appId: "1:896472296277:web:d5c4bdb7ea8848dc18dddc",
+  measurementId: "G-5TNE6246NM"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const stateRef = ref(db, 'fiji-admin/state');
+
 const STORAGE_KEY = 'fiji-admin-v1';
 
 const defaults = {
@@ -51,9 +69,27 @@ const defaults = {
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const uid = () => crypto.randomUUID?.() || String(Date.now() + Math.random());
-let state;
-try { state = { ...clone(defaults), ...JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') } }
-catch { state = clone(defaults) }
+let state = clone(defaults);
+
+// Listen for database updates in real time.
+onValue(stateRef, (snapshot) => {
+  const cloudData = snapshot.val();
+  if (cloudData) {
+    state = cloudData;
+  } else {
+    // If the database is empty, seed it with defaults.
+    state = clone(defaults);
+    set(stateRef, state).catch((err) => {
+      console.error("Firebase Seed Error: ", err);
+      $('#storage-label').innerHTML = '🔴 Sync error (Offline)';
+    });
+  }
+  render();
+  $('#storage-label').innerHTML = '🟢 Synced with Firebase Cloud';
+}, (error) => {
+  console.error("Firebase Read Error: ", error);
+  $('#storage-label').innerHTML = '🔴 Sync error (Offline)';
+});
 
 let active = 'inventory', search = '', filter = 'all', history = [], future = [], modal = null;
 
@@ -75,8 +111,17 @@ function commit(fn) {
 }
 
 function persist() {
+  // Keep local storage as an offline backup.
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   updateControls();
+
+  // Save the entire state object to Firebase.
+  set(stateRef, state)
+    .then(() => notify('Saved to cloud database!'))
+    .catch((err) => {
+      console.error("Firebase Write Error: ", err);
+      notify('Failed to sync with cloud.');
+    });
 }
 
 function notify(message) {
@@ -416,7 +461,6 @@ function action(act, id) {
   if (act === 'delete-project' && proj && confirm(`Delete project "${proj.name}"?`)) return commit(() => { state.projects = state.projects.filter(x => x.id !== id); });
 }
 
-render();
 </script>
 </body>
 </html>

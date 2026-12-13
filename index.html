@@ -36,9 +36,9 @@
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
 
-<script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+<script>
 
 const firebaseConfig = {
   apiKey: "AIzaSyAYNqwFy9__st7v9_JEMt07dMbV5U0kfFk",
@@ -51,9 +51,13 @@ const firebaseConfig = {
   measurementId: "G-5TNE6246NM"
 };
 
-const app = initializeApp(firebaseConfig);
-const db = getDatabase(app);
-const stateRef = ref(db, 'fiji-admin/state');
+let stateRef = null;
+try {
+  if (window.firebase && !firebase.apps.length) firebase.initializeApp(firebaseConfig);
+  if (window.firebase) stateRef = firebase.database().ref('fiji-admin/state');
+} catch (err) {
+  console.error('Firebase initialization failed; continuing in local mode:', err);
+}
 
 const STORAGE_KEY = 'fiji-admin-v1';
 
@@ -70,26 +74,11 @@ const defaults = {
 const clone = v => JSON.parse(JSON.stringify(v));
 const uid = () => crypto.randomUUID?.() || String(Date.now() + Math.random());
 let state = clone(defaults);
+try {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) state = { ...clone(defaults), ...JSON.parse(saved) };
+} catch (err) { console.warn('Could not load local backup:', err); }
 
-// Listen for database updates in real time.
-onValue(stateRef, (snapshot) => {
-  const cloudData = snapshot.val();
-  if (cloudData) {
-    state = cloudData;
-  } else {
-    // If the database is empty, seed it with defaults.
-    state = clone(defaults);
-    set(stateRef, state).catch((err) => {
-      console.error("Firebase Seed Error: ", err);
-      $('#storage-label').innerHTML = '🔴 Sync error (Offline)';
-    });
-  }
-  render();
-  $('#storage-label').innerHTML = '🟢 Synced with Firebase Cloud';
-}, (error) => {
-  console.error("Firebase Read Error: ", error);
-  $('#storage-label').innerHTML = '🔴 Sync error (Offline)';
-});
 
 let active = 'inventory', search = '', filter = 'all', history = [], future = [], modal = null;
 
@@ -112,16 +101,22 @@ function commit(fn) {
 
 function persist() {
   // Keep local storage as an offline backup.
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  catch (err) { console.warn('Local backup failed:', err); }
   updateControls();
 
-  // Save the entire state object to Firebase.
-  set(stateRef, state)
-    .then(() => notify('Saved to cloud database!'))
-    .catch((err) => {
-      console.error("Firebase Write Error: ", err);
-      notify('Failed to sync with cloud.');
-    });
+  // Save to Firebase when connected; local changes still work offline.
+  if (stateRef) {
+    stateRef.set(state)
+      .then(() => { $('#storage-label').textContent = '🟢 Synced with Firebase Cloud'; })
+      .catch((err) => {
+        console.error('Firebase Write Error:', err);
+        $('#storage-label').textContent = 'Local mode · Firebase write failed';
+        notify('Saved on this device; cloud sync failed.');
+      });
+  } else {
+    $('#storage-label').textContent = 'Saved on this device · Firebase unavailable';
+  }
 }
 
 function notify(message) {
@@ -459,6 +454,35 @@ function action(act, id) {
   if (act === 'add-project') return projectForm();
   if (act === 'edit-project' && proj) return projectForm(proj);
   if (act === 'delete-project' && proj && confirm(`Delete project "${proj.name}"?`)) return commit(() => { state.projects = state.projects.filter(x => x.id !== id); });
+}
+
+
+
+// Render immediately so the app never waits for Firebase to start.
+render();
+
+// Listen for database updates in real time when Firebase is available.
+if (stateRef) {
+  stateRef.on('value', (snapshot) => {
+    const cloudData = snapshot.val();
+    if (cloudData) {
+      state = { ...clone(defaults), ...cloudData };
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (err) { console.warn('Local backup failed:', err); }
+    } else {
+      // If the database is empty, seed it with defaults or the local backup.
+      stateRef.set(state).catch((err) => {
+        console.error('Firebase Seed Error:', err);
+        $('#storage-label').textContent = 'Local mode · Firebase write blocked';
+      });
+    }
+    render();
+    $('#storage-label').textContent = '🟢 Synced with Firebase Cloud';
+  }, (error) => {
+    console.error('Firebase Read Error:', error);
+    $('#storage-label').textContent = 'Local mode · Firebase unavailable';
+  });
+} else {
+  $('#storage-label').textContent = 'Saved on this device · Firebase unavailable';
 }
 
 </script>

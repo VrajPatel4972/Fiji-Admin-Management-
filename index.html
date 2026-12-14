@@ -61,15 +61,17 @@ try {
 
 const STORAGE_KEY = 'fiji-admin-v1';
 
+
 const defaults = {
   categories: ['Pooja Supplies', 'Mala & Kanthi', 'Murtis & Frames', 'Electronics'],
-  inventory: [{ id: '1', name: 'Cotton Wicks', category: 'Pooja Supplies', location: 'Cupboard A', qty: 45, min: 20 }],
-  kits: [{ id: 'k1', name: 'Ghar Sabha Kit', count: 3, items: [{ id: '1', qty: 5 }] }],
-  orders: [{ id: 'o1', itemId: '1', name: 'Cotton Wicks', qty: 50 }],
-  flights: [{ id: 'f1', name: 'Raj Patel', departure: '2026-11-05', returnDate: '2026-11-20', details: 'Flight QF151, PNR: XYZ123' }],
-  tripDetails: [{ id: 't1', dateTitle: '12 Oct 26', dateVal: '2026-10-12', attendees: ['Raj Patel', 'Kirit Shah'], description: 'Mandir deep clean and audio check.', stockUsed: [], reported: false }],
-  projects: [{ id: 'p1', name: 'Mandir Sound Upgrade', dates: 'Oct - Nov 26', isOngoing: false, details: 'Replace main amplifier rack.', notes: 'Speakers ordered.' }]
+  inventory: [],
+  kits: [],
+  orders: [],
+  flights: [],
+  tripDetails: [],
+  projects: []
 };
+
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const uid = () => crypto.randomUUID?.() || String(Date.now() + Math.random());
